@@ -98,8 +98,9 @@ const App: React.FC = () => {
       }));
       setScenes(newScenes);
       setActiveTab('story');
+      const projId = Date.now().toString();
       const proj: SavedProject = {
-        id: Date.now().toString(),
+        id: projId,
         name: title,
         synopsis,
         date: new Date().toISOString(),
@@ -109,7 +110,7 @@ const App: React.FC = () => {
         scenes: newScenes
       };
       await StorageService.saveProject(proj);
-      StorageService.setActiveProjectId(proj.id);
+      StorageService.setActiveProjectId(projId);
     } catch (e) {
       setError("Director AI gagal.");
     } finally {
@@ -138,12 +139,15 @@ const App: React.FC = () => {
 
   const extendShot = async (sceneId: string) => {
     // Check for API Key first (Veo requirement)
-    // @ts-ignore
-    const hasKey = await window.aistudio.hasSelectedApiKey();
-    if (!hasKey) {
+    try {
       // @ts-ignore
-      await window.aistudio.openSelectKey();
-      // Proceed assuming success as per guidelines
+      const hasKey = await window.aistudio.hasSelectedApiKey();
+      if (!hasKey) {
+        // @ts-ignore
+        await window.aistudio.openSelectKey();
+      }
+    } catch (e) {
+      console.warn("API Key selection not available in this environment");
     }
 
     const scene = scenes.find(s => s.id === sceneId);
@@ -151,7 +155,6 @@ const App: React.FC = () => {
 
     setScenes(prev => prev.map(s => s.id === sceneId ? { ...s, videoStatus: 'extending' } : s));
     
-    // Cycle through loading messages
     let msgIdx = 0;
     setVideoLoadingMsg(VEO_LOADING_MESSAGES[0]);
     const interval = setInterval(() => {
@@ -164,8 +167,10 @@ const App: React.FC = () => {
       updateScenesLocally(sceneId, { videoUrl, videoStatus: 'done' });
     } catch (e: any) {
       if (e.message?.includes("Requested entity was not found")) {
-        // @ts-ignore
-        await window.aistudio.openSelectKey();
+        try {
+          // @ts-ignore
+          await window.aistudio.openSelectKey();
+        } catch (err) {}
       }
       updateScenesLocally(sceneId, { videoStatus: 'error' });
       setError("Gagal extend shot. Sila cuba lagi.");
@@ -178,7 +183,7 @@ const App: React.FC = () => {
   const updateScenesLocally = (sceneId: string, updates: Partial<AnimationScene>) => {
     setScenes(prev => {
       const updated = prev.map(s => s.id === sceneId ? { ...s, ...updates } : s);
-      const currentActiveId = localStorage.getItem('thesign_active_id');
+      const currentActiveId = StorageService.getActiveProjectId();
       if (currentActiveId) {
         const proj: SavedProject = {
           id: currentActiveId,
@@ -197,18 +202,26 @@ const App: React.FC = () => {
   };
 
   const downloadImage = (base64: string, filename: string) => {
-    const link = document.createElement('a');
-    link.href = base64;
-    link.download = `${filename}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      const link = document.createElement('a');
+      link.href = base64;
+      link.download = `${filename}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (e) {
+      setError("Gagal memuat turun imej.");
+    }
   };
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setStatus('Copied!');
-    setTimeout(() => setStatus(''), 2000);
+    try {
+      navigator.clipboard.writeText(text);
+      setStatus('Copied!');
+      setTimeout(() => setStatus(''), 2000);
+    } catch (e) {
+      setError("Gagal menyalin ke klipbod.");
+    }
   };
 
   return (
@@ -225,7 +238,7 @@ const App: React.FC = () => {
             onClick={() => {
               if(confirm("Mulakan projek baru? Data semasa akan hilang.")) {
                 setTitle(''); setSynopsis(''); setHero({ id: 'h1', name: 'Protagonist', images: [], description: '', isAnalyzing: false }); setScenes([]); setActiveTab('production');
-                localStorage.removeItem('thesign_active_id');
+                StorageService.setActiveProjectId(null);
               }
             }} 
             className="px-3 py-1 bg-white/5 text-zinc-400 rounded-full text-[9px] font-black uppercase border border-white/10"
